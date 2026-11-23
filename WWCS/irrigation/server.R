@@ -180,9 +180,12 @@ server <- function(input, output, session) {
       advice$irrigate <- "No data available"
       advice$ineed <- "No data available"
     } else {
-      advice$irrigate <- irrigation_data() %>%
+      my_irrigate <- irrigation_data() %>%
         dplyr::filter(siteID == selected$id & date == Sys.Date() - days(1)) %>%
-        dplyr::summarise(dplyr::if_else(PHIt > PHIc, i18n$t("Irrigate"), i18n$t("Do not irrigate")))
+        dplyr::mutate(irrigate_yn = PHIt > PHIc) %>%
+        dplyr::pull(irrigate_yn)
+
+      advice$irrigate <- if(isTRUE(my_irrigate[1])) i18n$t("Irrigate") else i18n$t("Do not irrigate")
       
       advice$ineed <- irrigation_data() %>%
         dplyr::filter(siteID == selected$id & date == Sys.Date() - days(1)) %>%
