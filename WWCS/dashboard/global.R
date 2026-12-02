@@ -5,7 +5,8 @@ library(dplyr)
 library(leaflet)
 library(plotly)
 library(shiny.i18n)
-library(RMySQL)
+library(RPostgres)
+library(pool)
 library(lubridate)
 library(shinymanager)
 
@@ -38,12 +39,16 @@ if (gadm0 == "TJK") bd$district[14] <- "Rudaki2"
 mask <- readRDS(file.path(ROOT_DIR, "WWCS/boundaries/mask.rds"))
 
 pool <- pool::dbPool(
-  RMariaDB::MariaDB(),
-  user     = "wwcs",
-  password = db_password,
-  dbname   = "SitesHumans",
-  host     = "localhost"
+  RPostgres::Postgres(),
+  host     = "localhost",
+  port     = 5432,
+  dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+  user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+  password = ifelse(ENV == "PROD", db_password, db_dev_password),
+  bigint   = "integer",
+  timezone = timezone_stationdata
 )
+onStop(function() poolClose(pool))
 
 offset_obs_forecast <- 0
 view_obs_default    <- 2
@@ -95,20 +100,23 @@ icon_sel    <- makeAwesomeIcon(iconColor = "#FFFFFF", library = "fa")
 
 # ---- sql_rv: SQL tables — reload every hour (no mtime for DB) ----
 load_sql <- function() {
-  sites <- sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+  sites <- dbReadTable(pool, "core_site") %>%
+    dplyr::rename(siteID = site_id) %>%
     dplyr::distinct(siteID, .keep_all = TRUE) %>%
     dplyr::filter(forecast == 1) %>%
     as_tibble()
 
-  deployments <- sqlQuery(query = "select * from MachineAtSite", dbname = "Machines") %>%
+  deployments <- dbReadTable(pool, "stations_machineatsite") %>%
     dplyr::distinct(siteID, .keep_all = TRUE)
 
   if(dashboard_default_station %in% sites$siteID){
-    default_station <- DBI::dbReadTable(pool, "Sites") %>%
+    default_station <- dbReadTable(pool, "core_site") %>%
+      dplyr::rename(siteID = site_id) %>%
       dplyr::filter(siteID == dashboard_default_station) %>%
       dplyr::select(c(siteID, latitude, longitude, type))
   } else {
-    default_station <- DBI::dbReadTable(pool, "Sites") %>%
+    default_station <- dbReadTable(pool, "core_site") %>%
+      dplyr::rename(siteID = site_id) %>%
       head(1) %>%
       dplyr::select(c(siteID, latitude, longitude))
   }

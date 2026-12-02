@@ -3,8 +3,9 @@ library(shiny)
 library(leaflet)
 library(httr)
 library(jsonlite)
-library(RMySQL)
+library(RPostgres)
 library(DBI)
+library(pool)
 library(tidyverse)
 library(shiny.i18n)
 library(lubridate)
@@ -20,6 +21,19 @@ while (!file.exists(file.path(ROOT_DIR, ".git"))) {
   ROOT_DIR <- parent
 }
 source(file.path(ROOT_DIR, 'WWCS/.Rprofile'))
+
+pool <-
+  pool::dbPool(
+    RPostgres::Postgres(),
+    host     = "localhost",
+    port     = 5432,
+    dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+    user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+    password = ifelse(ENV == "PROD", db_password, db_dev_password),
+    bigint   = "integer",
+    timezone = timezone_stationdata
+  )
+onStop(function() poolClose(pool))
 
 credentials <- data.frame(
   user = c("caritas", "tjhm", "coes"),
@@ -52,31 +66,28 @@ mask <- readRDS(file.path(ROOT_DIR, "WWCS/boundaries/mask.rds"))
 ## Load data from database
 
 sites <-
-  sqlQuery(query = "select * from Sites WHERE type='WWCS'", dbname = "SitesHumans") %>%
-  distinct(siteID, .keep_all = TRUE)  %>%
-  as_tibble() 
+  dbGetQuery(pool, "SELECT * FROM core_site WHERE type = 'WWCS'") %>%
+  dplyr::rename(siteID = site_id) %>%
+  distinct(siteID, .keep_all = TRUE) %>%
+  as_tibble()
 
 deployments <-
-  sqlQuery(query = "select * from MachineAtSite", dbname = "Machines") %>%
-  as_tibble() 
-
+  dbReadTable(pool, "stations_machineatsite") %>%
+  as_tibble()
 
 lastobs <-
-  sqlQuery(
-    query = "
+  dbGetQuery(pool, '
   SELECT dt.*
-  FROM MachineObs dt
+  FROM stations_machineobservation dt
   INNER JOIN (
-  SELECT loggerID, MAX(timestamp) AS max_timestamp
-  FROM MachineObs
-  GROUP BY loggerID
-  ) dt_max ON dt.loggerID = dt_max.loggerID AND dt.timestamp = dt_max.max_timestamp;"
-    ,
-    dbname = "Machines"
-  ) %>%
+    SELECT "loggerID", MAX(timestamp) AS max_timestamp
+    FROM stations_machineobservation
+    GROUP BY "loggerID"
+  ) dt_max ON dt."loggerID" = dt_max."loggerID" AND dt.timestamp = dt_max.max_timestamp
+  ') %>%
   as_tibble() %>%
-   dplyr::mutate(timestamp = lubridate::with_tz(as.POSIXct(timestamp,
-                   tz = timezone_stationdata), tz = timezone_country))
+  dplyr::mutate(timestamp = lubridate::with_tz(as.POSIXct(timestamp,
+                  tz = timezone_stationdata), tz = timezone_country))
 
 
 
@@ -182,14 +193,12 @@ server <- function(input, output, session) {
     type = NA
   )
   
-  station_data <- reactiveValues(# Get the data for the selected station                                                                                  
-    data = sqlQuery(
-      query = paste0(
-        "select * from MachineObs where loggerID = \"3c:71:bf:e1:4b:9c\" and timestamp >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)"
-      ),
-      dbname = "Machines"
+  station_data <- reactiveValues(# Get the data for the selected station
+    data = dbGetQuery(pool,
+      'SELECT * FROM stations_machineobservation WHERE "loggerID" = $1 AND timestamp >= CURRENT_DATE - INTERVAL \'6 days\'',
+      params = list("3c:71:bf:e1:4b:9c")
     ) %>%
-      as_data_frame())
+      as_tibble())
   
   
   # Render the leaflet map
@@ -281,17 +290,9 @@ server <- function(input, output, session) {
   
   observeEvent(input$range, {
     
-    station_data$data <- sqlQuery(
-      query = paste0(
-        "select * from MachineObs where loggerID = \'",
-        selected$logger,
-        "\' and timestamp between \'",
-        input$range[1],
-        "\' and \'",
-        input$range[2] + 1,
-        "\';"
-      ),
-      dbname = "Machines"
+    station_data$data <- dbGetQuery(pool,
+      'SELECT * FROM stations_machineobservation WHERE "loggerID" = $1 AND timestamp BETWEEN $2 AND $3',
+      params = list(selected$logger, input$range[1], input$range[2] + 1)
     ) %>%
       as_tibble() %>%
       dplyr::mutate(timestamp = lubridate::with_tz(as.POSIXct(timestamp,
@@ -322,15 +323,11 @@ server <- function(input, output, session) {
       selected$title = paste0(selected$id, " (down since ", selected$lastobs, " days)")
     }
     
-    station_data$data <- sqlQuery(
-      query = paste0(
-        "select * from MachineObs where loggerID = \"",
-        selected$logger,
-        "\" ORDER BY timestamp DESC LIMIT 400"
-      ),
-      dbname = "Machines"
+    station_data$data <- dbGetQuery(pool,
+      'SELECT * FROM stations_machineobservation WHERE "loggerID" = $1 ORDER BY timestamp DESC LIMIT 400',
+      params = list(selected$logger)
     ) %>%
-      as_tibble %>%
+      as_tibble() %>%
       dplyr::mutate(timestamp = lubridate::with_tz(as.POSIXct(timestamp,
                      tz = timezone_stationdata), tz = timezone_country))
       

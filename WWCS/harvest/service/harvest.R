@@ -1,8 +1,6 @@
 library(tidyr)
 library(plotly)
-library(RMySQL)
-library(RMariaDB)
-library(pool)
+library(RPostgres)
 library(dplyr)
 library(readr)
 library(sf)
@@ -38,22 +36,26 @@ if (!file.exists(obs.file)) {
     summarise(Precipitation = sum(Precipitation))
 }
 
-sites <- sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+con <- DBI::dbConnect(
+  RPostgres::Postgres(),
+  host     = "localhost",
+  port     = 5432,
+  dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+  user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+  password = ifelse(ENV == "PROD", db_password, db_dev_password),
+  bigint   = "integer",
+  timezone = timezone_stationdata
+)
+on.exit(DBI::dbDisconnect(con), add = TRUE)
+
+sites <- dbReadTable(con, "core_site") %>%
+  dplyr::rename(siteID = site_id) %>%
   dplyr::filter(harvest == 1)  %>%
   dplyr::select(c(siteID, latitude, longitude, district))
 
 
 # COMPUTE STATE OF THE HARVEST AND WRITE IT INTO DATABASE
 # -------------------
-
-pool_service <-
-  dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = ifelse(ENV=="PROD", "WWCServices", "WWCServices_DEV"),
-    host = 'localhost'
-  )
 
 for (s in 1:nrow(sites)) {
   
@@ -98,13 +100,14 @@ for (s in 1:nrow(sites)) {
       
       tryCatch(
         expr = {
-          pool::dbExecute(
-            pool_service,
-            sprintf(
-              'REPLACE INTO Harvest (siteID, date, PastRain, FutureRain, HarvestPotato)
-                            VALUES (?, ?, ?, ?, ?);'
-              
-            ),
+          DBI::dbExecute(
+            con,
+            'INSERT INTO services_harvest ("siteID", date, "PastRain", "FutureRain", "HarvestPotato")
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT ("siteID", date) DO UPDATE SET
+               "PastRain"      = EXCLUDED."PastRain",
+               "FutureRain"    = EXCLUDED."FutureRain",
+               "HarvestPotato" = EXCLUDED."HarvestPotato"',
             params = list(
               id,
               reftdate,

@@ -1,7 +1,7 @@
 # Load historical ANAM data through WIS2 box API 
 # Documentation https://docs.wis2box.wis.wmo.int/en/1.2.0/reference/data-access/r-api.html
 
-library(RMySQL)
+library(RPostgres)
 library(DBI)
 library(httr)
 library(jsonlite)
@@ -10,15 +10,16 @@ library(tidyr)
 
 ## READ stations from DB - type WMO
 sites <-
-  sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+  sqlQuery(query = "SELECT * FROM core_site", dbname = NULL) %>%
+  dplyr::rename(siteID = site_id) %>%
   dplyr::distinct(siteID, .keep_all = TRUE)  %>%
-  dplyr::filter(type == "WMO") %>% 
-  as_tibble() 
+  dplyr::filter(type == "WMO") %>%
+  as_tibble()
 
 deployments <-
-  sqlQuery(query = "select * from MachineAtSite", dbname = "Machines") %>%
-  dplyr::distinct(siteID, .keep_all = TRUE) %>%  
-  as_tibble() 
+  sqlQuery(query = "SELECT * FROM stations_machineatsite", dbname = NULL) %>%
+  dplyr::distinct(siteID, .keep_all = TRUE) %>%
+  as_tibble()
 
 sites <- left_join(sites, deployments)
 
@@ -58,16 +59,17 @@ safe_get <- function(url, query = list(), max_tries = 3, pause = 5) {
   stop(sprintf("Failed to GET %s after %d attempts", url, max_tries))
 }
 
-# Helper to ensure connection is valid, reconnect if needed
-connect_db <- function(){
-  con <- dbConnect(
-    RMySQL::MySQL(),
-    host     = "localhost",  
-    dbname   = "Machines",
-    user     = "wwcs",
-    password = db_password
-  )  
-  return(con)
+connect_db <- function() {
+  dbConnect(
+    RPostgres::Postgres(),
+    host     = "localhost",
+    port     = 5432,
+    dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+    user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+    password = ifelse(ENV == "PROD", db_password, db_dev_password),
+    bigint   = "integer",
+    timezone = timezone_stationdata
+  )
 }
 
 ## try to specify timerange for download
@@ -165,7 +167,7 @@ for (station_id in sites$loggerID){
     
   # Validate columns against DB table and keep only jointly common cols
   con <- connect_db()
-  db_cols <- dbListFields(con, "MachineObs")
+  db_cols <- dbListFields(con, "stations_machineobservation")
   DBI::dbDisconnect(con)
   df_cols <- colnames(df_wide)
   rownames(df_wide) <- NULL
@@ -181,15 +183,16 @@ for (station_id in sites$loggerID){
     print(c(start_row, end_row))
     batch     <- df_wide[start_row:end_row, ] 
     ## remove existing records
-    existing <- sqlQuery(query = sprintf("SELECT loggerID, timestamp FROM MachineObs WHERE loggerID = '%s'", station_id),
-        dbname = "Machines") %>%
+    existing <- sqlQuery(
+        query = sprintf('SELECT "loggerID", timestamp FROM stations_machineobservation WHERE "loggerID" = \'%s\'', station_id),
+        dbname = NULL) %>%
       mutate(timestamp = as.POSIXct(timestamp, tz=timezone_country))
     batch <- anti_join(batch, existing, by = c("loggerID", "timestamp"))
 
     ## write to DB
     tryCatch({ 
       con <- connect_db()
-      dbWriteTable(con, name = "MachineObs", value = batch,
+      dbWriteTable(con, name = "stations_machineobservation", value = batch,
                   append = TRUE, row.names = FALSE, overwrite = FALSE)
       dbDisconnect(con)
       message(sprintf("  Batch %d/%d inserted (rows %d-%d of download; records inserted w/o duplicates: %d)", 

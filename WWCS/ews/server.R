@@ -15,7 +15,7 @@ server <- function(input, output, session) {
     #make reactive to
     input$submit_edit
     
-    dbReadTable(pool_service, "Warnings")
+    dbReadTable(pool, "services_warning")
   })
   
   
@@ -349,7 +349,7 @@ server <- function(input, output, session) {
   }
   
   observeEvent(input$edit_button, priority = 20, {
-    warnings_df <- dbReadTable(pool_service, "Warnings")
+    warnings_df <- dbReadTable(pool, "services_warning")
     
     showModal(if (length(input$table_rows_selected) > 1) {
       modalDialog(title = "Warning",
@@ -375,17 +375,15 @@ server <- function(input, output, session) {
   })
   
   observeEvent(input$submit_edit, priority = 20, {
-    warnings_df <- dbReadTable(pool_service, "Warnings")
+    warnings_df <- dbReadTable(pool, "services_warning")
     
     district_selection <-
       warnings_df[input$table_row_last_clicked, "district"]
     
     if (input$alldistricts) {
-      pool::dbExecute(
-        pool_service,
-        sprintf(
-          'UPDATE Warnings SET Heat1 = ?, Heat2 = ?, Heat3 = ?, Cold1 = ?, Cold2 = ?, Cold3 = ?'
-        ),
+      DBI::dbExecute(
+        pool,
+        'UPDATE services_warning SET "Heat1" = $1, "Heat2" = $2, "Heat3" = $3, "Cold1" = $4, "Cold2" = $5, "Cold3" = $6',
         params = list(
           as.numeric(input$Heat1),
           as.numeric(input$Heat2),
@@ -396,19 +394,17 @@ server <- function(input, output, session) {
         )
       )
     } else {
-      pool::dbExecute(
-        pool_service,
-        sprintf(
-          'UPDATE Warnings SET Heat1 = ?, Heat2 = ?, Heat3 = ?, Cold1 = ?, Cold2 = ?, Cold3 = ? WHERE district = ("%s")',
-          district_selection
-        ),
+      DBI::dbExecute(
+        pool,
+        'UPDATE services_warning SET "Heat1" = $1, "Heat2" = $2, "Heat3" = $3, "Cold1" = $4, "Cold2" = $5, "Cold3" = $6 WHERE district = $7',
         params = list(
           as.numeric(input$Heat1),
           as.numeric(input$Heat2),
           as.numeric(input$Heat3),
           as.numeric(input$Cold1),
           as.numeric(input$Cold2),
-          as.numeric(input$Cold3)
+          as.numeric(input$Cold3),
+          district_selection
         )
       )
     }

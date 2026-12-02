@@ -2,9 +2,8 @@ library(tidyr)
 library(tidyverse)
 library(dplyr)
 library(lubridate)
-library(pool)
 library(sf)
-library(RMySQL)
+library(RPostgres)
 
 # ------------------------------------------------
 # DEFINE AND LOAD GENERAL VARIABLES
@@ -34,26 +33,20 @@ if (gadm0 == "TJK") {
 ndis <- length(sf::st_geometry(bd))
 warn_levels <- array(NA, dim = c(ndis))
 
-pool <-
-  dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = 'SitesHumans',
-    host = 'localhost'
-  )
+con <- DBI::dbConnect(
+  RPostgres::Postgres(),
+  host     = "localhost",
+  port     = 5432,
+  dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+  user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+  password = ifelse(ENV == "PROD", db_password, db_dev_password),
+  bigint   = "integer",
+  timezone = timezone_stationdata
+)
+on.exit(DBI::dbDisconnect(con), add = TRUE)
 
-pool_service <-
-  dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = ifelse(ENV=="PROD", "WWCServices", "WWCServices_DEV"),
-    host = 'localhost'
-  )
-
-
-sites <- dbReadTable(pool, "Sites")  %>%
+sites <- dbReadTable(con, "core_site") %>%
+  dplyr::rename(siteID = site_id) %>%
   dplyr::as_tibble() %>%
   dplyr::select(c(
     siteID,
@@ -83,7 +76,7 @@ sites <- sites %>%
   dplyr::select(-c(geometry, intersection, district, siteName, altitude))  %>%
   dplyr::rename(district = area, siteID = siteID)
 
-thresholds <- dbReadTable(pool_service, "Warnings")
+thresholds <- dbReadTable(con, "services_warning")
 
 # Read post-processed forecast data
 
@@ -399,12 +392,19 @@ for (i in 1:length(warning_window)) {
 for (i in 1:nrow(ews_district)) {
   tryCatch(
     expr = {
-      pool::dbExecute(
-        pool_service,
-        sprintf(
-          'REPLACE INTO Coldwave (reftime, date, Type, Name, altitude, Cold1, Cold2, Cold3, Threshold1, Threshold2, Threshold3)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);'
-        ),
+      DBI::dbExecute(
+        con,
+        'INSERT INTO services_coldwave (reftime, date, "Type", "Name", altitude, "Cold1", "Cold2", "Cold3", "Threshold1", "Threshold2", "Threshold3")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (reftime, date, "Name") DO UPDATE SET
+           "Type"       = EXCLUDED."Type",
+           altitude     = EXCLUDED.altitude,
+           "Cold1"      = EXCLUDED."Cold1",
+           "Cold2"      = EXCLUDED."Cold2",
+           "Cold3"      = EXCLUDED."Cold3",
+           "Threshold1" = EXCLUDED."Threshold1",
+           "Threshold2" = EXCLUDED."Threshold2",
+           "Threshold3" = EXCLUDED."Threshold3"',
         params = list(
           ews_district$reftime[i],
           ews_district$date[i],
@@ -420,17 +420,8 @@ for (i in 1:nrow(ews_district)) {
         )
       )
     },
-    
     error = function(err) {
-      out <-
-        paste0(
-          "Entry of ",
-          ews_district$district[i],
-          " on ",
-          ews_district$reftime[i],
-          " already exists"
-        )
-      return(out)
+      print(paste0("Error for district ", ews_district$district[i], ": ", err$message))
     }
   )
 }
@@ -440,12 +431,19 @@ for (i in 1:nrow(ews_district)) {
 for (i in 1:nrow(ews_station)) {
   tryCatch(
     expr = {
-      pool::dbExecute(
-        pool_service,
-        sprintf(
-          'REPLACE INTO Coldwave (reftime, date, Type, Name, altitude, Cold1, Cold2, Cold3, Threshold1, Threshold2, Threshold3)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);'
-        ),
+      DBI::dbExecute(
+        con,
+        'INSERT INTO services_coldwave (reftime, date, "Type", "Name", altitude, "Cold1", "Cold2", "Cold3", "Threshold1", "Threshold2", "Threshold3")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (reftime, date, "Name") DO UPDATE SET
+           "Type"       = EXCLUDED."Type",
+           altitude     = EXCLUDED.altitude,
+           "Cold1"      = EXCLUDED."Cold1",
+           "Cold2"      = EXCLUDED."Cold2",
+           "Cold3"      = EXCLUDED."Cold3",
+           "Threshold1" = EXCLUDED."Threshold1",
+           "Threshold2" = EXCLUDED."Threshold2",
+           "Threshold3" = EXCLUDED."Threshold3"',
         params = list(
           ews_station$reftime[i],
           ews_station$date[i],
@@ -461,17 +459,8 @@ for (i in 1:nrow(ews_station)) {
         )
       )
     },
-    
     error = function(err) {
-      out <-
-        paste0(
-          "Entry of ",
-          ews_district$district[i],
-          " on ",
-          ews_district$reftime[i],
-          " already exists"
-        )
-      return(out)
+      print(paste0("Error for station ", ews_station$siteID[i], ": ", err$message))
     }
   )
 }
@@ -483,12 +472,19 @@ for (i in 1:nrow(ews_station)) {
 for (i in 1:nrow(ews_district)) {
   tryCatch(
     expr = {
-      pool::dbExecute(
-        pool_service,
-        sprintf(
-          'REPLACE INTO Heatwave (reftime, date, Type, Name, altitude, Heat1, Heat2, Heat3, Threshold1, Threshold2, Threshold3)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);'
-        ),
+      DBI::dbExecute(
+        con,
+        'INSERT INTO services_heatwave (reftime, date, "Type", "Name", altitude, "Heat1", "Heat2", "Heat3", "Threshold1", "Threshold2", "Threshold3")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (reftime, date, "Name") DO UPDATE SET
+           "Type"       = EXCLUDED."Type",
+           altitude     = EXCLUDED.altitude,
+           "Heat1"      = EXCLUDED."Heat1",
+           "Heat2"      = EXCLUDED."Heat2",
+           "Heat3"      = EXCLUDED."Heat3",
+           "Threshold1" = EXCLUDED."Threshold1",
+           "Threshold2" = EXCLUDED."Threshold2",
+           "Threshold3" = EXCLUDED."Threshold3"',
         params = list(
           ews_district$reftime[i],
           ews_district$date[i],
@@ -504,17 +500,8 @@ for (i in 1:nrow(ews_district)) {
         )
       )
     },
-    
     error = function(err) {
-      out <-
-        paste0(
-          "Entry of ",
-          ews_district$district[i],
-          " on ",
-          ews_district$reftime[i],
-          " already exists"
-        )
-      return(out)
+      print(paste0("Error for district ", ews_district$district[i], ": ", err$message))
     }
   )
 }
@@ -524,12 +511,19 @@ for (i in 1:nrow(ews_district)) {
 for (i in 1:nrow(ews_station)) {
   tryCatch(
     expr = {
-      pool::dbExecute(
-        pool_service,
-        sprintf(
-          'REPLACE INTO Heatwave (reftime, date, Type, Name, altitude, Heat1, Heat2, Heat3, Threshold1, Threshold2, Threshold3)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);'
-        ),
+      DBI::dbExecute(
+        con,
+        'INSERT INTO services_heatwave (reftime, date, "Type", "Name", altitude, "Heat1", "Heat2", "Heat3", "Threshold1", "Threshold2", "Threshold3")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (reftime, date, "Name") DO UPDATE SET
+           "Type"       = EXCLUDED."Type",
+           altitude     = EXCLUDED.altitude,
+           "Heat1"      = EXCLUDED."Heat1",
+           "Heat2"      = EXCLUDED."Heat2",
+           "Heat3"      = EXCLUDED."Heat3",
+           "Threshold1" = EXCLUDED."Threshold1",
+           "Threshold2" = EXCLUDED."Threshold2",
+           "Threshold3" = EXCLUDED."Threshold3"',
         params = list(
           ews_station$reftime[i],
           ews_station$date[i],
@@ -545,17 +539,8 @@ for (i in 1:nrow(ews_station)) {
         )
       )
     },
-    
     error = function(err) {
-      out <-
-        paste0(
-          "Entry of ",
-          ews_district$district[i],
-          " on ",
-          ews_district$reftime[i],
-          " already exists"
-        )
-      return(out)
+      print(paste0("Error for station ", ews_station$siteID[i], ": ", err$message))
     }
   )
 }

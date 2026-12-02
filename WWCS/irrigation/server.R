@@ -10,7 +10,7 @@ server <- function(input, output, session) {
                            ineed = "0 mm")
   
   sites_map <- reactive({
-    sites_map <- dbReadTable(pool, "Sites")  %>%
+    sites_map <- dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
       filter(irrigation == 1) %>%
       dplyr::select(c(siteID, siteName, latitude, longitude))
   })
@@ -19,13 +19,13 @@ server <- function(input, output, session) {
     #make reactive to
     input$submit_edit
     
-    sites <- dbReadTable(pool, "Sites")  %>%
+    sites <- dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
       dplyr::as_tibble() %>%
       dplyr::filter(irrigation == 1) %>%
       dplyr::select(c(siteID, siteName, altitude, latitude, longitude, irrigation))
     
     tryCatch({
-      df <- dbReadTable(pool, "Sites")   %>%
+      df <- dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
         dplyr::filter(irrigation == 1) %>%
         dplyr::select(fieldproperties) %>%
         unlist() %>%
@@ -74,7 +74,7 @@ server <- function(input, output, session) {
   
   irrigation_data <- reactive({
     input$submit_data
-    table_data <- dbReadTable(pool_service, "Irrigation") 
+    table_data <- dbReadTable(pool, "services_irrigation") 
     
     if (nrow(table_data) > 0) {
       table_data <- table_data %>% 
@@ -350,7 +350,7 @@ server <- function(input, output, session) {
     
     irrigation_data <- reactive({
       
-      table_data <- dbReadTable(pool_service, "Irrigation") 
+      table_data <- dbReadTable(pool, "services_irrigation") 
       
       if (nrow(table_data) > 0) {
         table_data <- table_data %>% 
@@ -382,12 +382,12 @@ server <- function(input, output, session) {
   # -----------------------------------------
   
   observeEvent(input$edit_button, priority = 20, {
-    sites <- dbReadTable(pool, "Sites")  %>%
+    sites <- dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
       dplyr::as_tibble() %>%
       dplyr::filter(irrigation == 1) %>%
       dplyr::select(c(siteID, siteName, altitude, latitude, longitude, irrigation))
     
-    SQL_df <- dbReadTable(pool, "Sites")   %>%
+    SQL_df <- dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
       dplyr::filter(irrigation == 1) %>%
       dplyr::select(fieldproperties) %>%
       unlist() %>%
@@ -445,12 +445,12 @@ server <- function(input, output, session) {
   
   
   observeEvent(input$submit_edit, priority = 20, {
-    sites <- dbReadTable(pool, "Sites")  %>%
+    sites <- dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
       dplyr::as_tibble() %>%
       dplyr::filter(irrigation == 1) %>%
       dplyr::select(c(siteID, siteName, altitude, latitude, longitude, irrigation))
     
-    SQL_df <- dbReadTable(pool, "Sites")   %>%
+    SQL_df <- dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
       dplyr::filter(irrigation == 1) %>%
       dplyr::select(fieldproperties) %>%
       unlist() %>%
@@ -527,7 +527,7 @@ server <- function(input, output, session) {
     )
     
     sites_map <- reactive({
-      sites_map <- dbReadTable(pool, "Sites")  %>%
+      sites_map <- dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
         filter(irrigation == 1) %>%
         dplyr::select(c(siteID, siteName, latitude, longitude))
     })

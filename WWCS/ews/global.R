@@ -7,7 +7,7 @@ library(shiny.i18n)
 library(shinyWidgets)
 library(pool)
 library(dplyr)
-library(RMySQL)
+library(RPostgres)
 
 # ---- Auth & credentials ----
 ROOT_DIR <- normalizePath(getwd(), mustWork = TRUE)
@@ -24,21 +24,16 @@ options(shiny.sanitize.errors = FALSE)
 
 pool <-
   pool::dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = 'SitesHumans',
-    host = 'localhost'
+    RPostgres::Postgres(),
+    host     = "localhost",
+    port     = 5432,
+    dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+    user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+    password = ifelse(ENV == "PROD", db_password, db_dev_password),
+    bigint   = "integer",
+    timezone = timezone_stationdata
   )
-
-pool_service <-
-  pool::dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = ifelse(ENV=="PROD", "WWCServices", "WWCServices_DEV"),
-    host = 'localhost'
-  )
+onStop(function() poolClose(pool))
 
 # Read administrative areas
 bd <- sf::st_read(
@@ -51,17 +46,20 @@ if (gadm0 == "TJK") bd$district[14] <- "Rudaki2"
 
 mask <- readRDS(file.path(ROOT_DIR, "WWCS/boundaries/mask.rds"))
 
-sites <- dbReadTable(pool, "Sites") %>%
+sites <- dbReadTable(pool, "core_site") %>%
+         dplyr::rename(siteID = site_id) %>%
          dplyr::filter(heatwave == 1 | coldwave == 1) %>%
-         dplyr::select(siteID, latitude, longitude) 
+         dplyr::select(siteID, latitude, longitude)
 if(!(warning_default_station %in% sites$siteID))
   warning_default_station <- sites$siteID[1]
           
 
-cold <- dbReadTable(pool_service, "Coldwave") %>%
+cold <- dbReadTable(pool, "services_coldwave") %>%
+    dplyr::select(-id) %>%
     dplyr::rename(Coldthres1 = Threshold1, Coldthres2 = Threshold2, Coldthres3 = Threshold3)
-  
-heat <- dbReadTable(pool_service, "Heatwave") %>%
+
+heat <- dbReadTable(pool, "services_heatwave") %>%
+    dplyr::select(-id) %>%
     dplyr::rename(Heatthres1 = Threshold1, Heatthres2 = Threshold2, Heatthres3 = Threshold3)
   
 warning_data <- dplyr::full_join(cold, heat) %>%   
@@ -79,14 +77,23 @@ ews_station  <- warning_data %>%
                 inner_join(sites) %>%
                 dplyr::rename(lat = latitude, lon = longitude)
 
-humans <- dbReadTable(pool, "Humans") %>%
+humans <- dbReadTable(pool, "core_human") %>%
+          dplyr::rename(humanID = human_id, firstName = first_name, lastName = last_name) %>%
           dplyr::filter(project == "WWCS")
 
-
-humans_at_site <-
-  sqlQuery(query = "select * from HumanAtSite", dbname = "Humans") %>%
-  filter(!stringr::str_detect(siteID, pattern = "-S")) %>% 
-  as_tibble() # Do not include soil moisture measurements
+humans_at_site <- dbReadTable(pool, "core_site") %>%
+  dplyr::rename(siteID = site_id) %>%
+  dplyr::filter(heatwave == 1 | coldwave == 1) %>%
+  dplyr::select(siteID, district) %>%
+  dplyr::inner_join(
+    dbReadTable(pool, "core_human") %>%
+      dplyr::rename(humanID = human_id) %>%
+      dplyr::filter(project == "WWCS") %>%
+      dplyr::select(humanID, district),
+    by = "district"
+  ) %>%
+  dplyr::select(siteID, humanID) %>%
+  as_tibble()
 
 
 format_date <- function(date) {

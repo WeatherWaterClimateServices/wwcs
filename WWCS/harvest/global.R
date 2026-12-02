@@ -9,7 +9,8 @@ library(dplyr)
 library(readr)
 library(sf)
 library(lubridate)
-library(RMySQL)
+library(RPostgres)
+library(pool)
 
 # ---- Auth & credentials ----
 ROOT_DIR <- normalizePath(getwd(), mustWork = TRUE)
@@ -59,7 +60,21 @@ time_ifs_min <- as.Date(min(dmo$reftime))
 time_ifs_max <- as.Date(max(dmo$reftime))
 start_date_f <- time_ifs_max - days(1)
 
-sites <- sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+pool <-
+  pool::dbPool(
+    RPostgres::Postgres(),
+    host     = "localhost",
+    port     = 5432,
+    dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+    user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+    password = ifelse(ENV == "PROD", db_password, db_dev_password),
+    bigint   = "integer",
+    timezone = timezone_stationdata
+  )
+onStop(function() poolClose(pool))
+
+sites <- dbReadTable(pool, "core_site") %>%
+  dplyr::rename(siteID = site_id) %>%
   dplyr::filter(harvest == 1)  %>%
   dplyr::select(c(siteID, latitude, longitude, district))
 if(!(harvest_default_station %in% sites$siteID))
@@ -76,18 +91,8 @@ if (gadm0 == "TJK") bd$district[14] <- "Rudaki2"
 
 mask <- readRDS(file.path(ROOT_DIR, "WWCS/boundaries/mask.rds"))
 
-pool_service <-
-  pool::dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = ifelse(ENV=="PROD", "WWCServices", "WWCServices_DEV"),
-    host = 'localhost'
-  )
-
-
 # Take the last cold wave warning (day before today)
-ews_station  <- dbReadTable(pool_service, "Coldwave")  %>%
+ews_station  <- dbReadTable(pool, "services_coldwave")  %>%
   dplyr::filter(Type == "Station") %>%
   dplyr::rename(siteID = Name) %>%
   dplyr::filter(as.Date(reftime) == Sys.Date() - lubridate::days(1)) %>%

@@ -7,7 +7,7 @@ library(tidyr)
 library(dplyr)
 library(httr)
 library(jsonlite)
-library(RMySQL)
+library(RPostgres)
 
 options(pillar.sigfig = 7)
 
@@ -27,10 +27,11 @@ topotile_dir <- file.path(ROOT_DIR, "WWCS/dashboard/appdata/topotiles/")
 dir.create(topotile_dir, recursive=TRUE)
 
 train_points <-
-  sqlQuery(query = "select * from Sites WHERE forecast=1", dbname = "SitesHumans") %>%
+  sqlQuery(query = "SELECT * FROM core_site WHERE forecast = 1", dbname = NULL) %>%
+  dplyr::rename(siteID = site_id) %>%
   dplyr::distinct(siteID, .keep_all = TRUE)  %>%
   dplyr::mutate(lat = as.numeric(latitude), lon = as.numeric(longitude)) %>%
-  tibble::as_tibble() 
+  tibble::as_tibble()
 
 
 # CREATE SPATIAL GRID FOR SPATIAL MODEL

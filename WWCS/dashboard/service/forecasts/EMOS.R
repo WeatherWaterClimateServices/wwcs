@@ -9,7 +9,6 @@ library(tidync)
 library(crch)
 library(foreach)
 library(doParallel)
-library(RMySQL)
 library(DBI)
 
 # PARALLEL COMPUTING

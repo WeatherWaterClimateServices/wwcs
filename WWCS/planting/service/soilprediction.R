@@ -1,8 +1,6 @@
 library(tidyr)
 library(plotly)
-library(RMySQL)
-library(RMariaDB)
-library(pool)
+library(RPostgres)
 library(dplyr)
 library(readr)
 library(sf)
@@ -26,8 +24,21 @@ bd <- sf::st_read(
   dplyr::rename(district = GID_2, name = NAME_2) %>%
   dplyr::select(c(district, name, geometry))
 
+con <- DBI::dbConnect(
+  RPostgres::Postgres(),
+  host     = "localhost",
+  port     = 5432,
+  dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+  user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+  password = ifelse(ENV == "PROD", db_password, db_dev_password),
+  bigint   = "integer",
+  timezone = timezone_stationdata
+)
+on.exit(DBI::dbDisconnect(con), add = TRUE)
+
 # Read stations which have the value 1 in the planting column in the Sites table
-sites <- sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+sites <- dbReadTable(con, "core_site") %>%
+  dplyr::rename(siteID = site_id) %>%
   dplyr::filter(planting == 1)  %>%
   dplyr::select(c(siteID, latitude, longitude, district))
 
@@ -60,9 +71,9 @@ alldata <- tibble()
 for (i in 1:nstat) {
   s <- sites$siteID[i]
   rs <-
-    sqlQuery(
-      query = paste0("SELECT * FROM v_machineobs WHERE siteID = '", s, "';"),
-      dbname = "Machines"
+    dbGetQuery(con,
+      'SELECT * FROM stations_machineobservation WHERE "siteID" = $1',
+      params = list(s)
     )
   
   newdata <- rs %>%
@@ -252,15 +263,6 @@ fst::write_fst(emos_merged, path = emosout.path, compress = 0)
 # WRITE SERVICE DATA INTO THE SERVICE DATABASE
 # ---------------------------------------
 
-pool_service <-
-  dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = ifelse(ENV=="PROD", "WWCServices", "WWCServices_DEV"),
-    host = 'localhost'
-  )
-
 # Check if temperature is in the range of the corresponding criteria of the district
 
 for (i in 1:nrow(alldata)) {
@@ -304,13 +306,16 @@ for (i in 1:nrow(alldata)) {
   
   tryCatch(
     expr = {
-      pool::dbExecute(
-        pool_service,
-        sprintf(
-          'REPLACE INTO Planting (siteID, date, Winter_Wheat, Spring_Wheat, Spring_Potato, Summer_Potato, Soil_Temp)
-                            VALUES (?, ?, ?, ?, ?, ?, ?);'
-          
-        ),
+      DBI::dbExecute(
+        con,
+        'INSERT INTO services_planting ("siteID", date, "Winter_Wheat", "Spring_Wheat", "Spring_Potato", "Summer_Potato", "Soil_Temp")
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT ("siteID", date) DO UPDATE SET
+           "Winter_Wheat"  = EXCLUDED."Winter_Wheat",
+           "Spring_Wheat"  = EXCLUDED."Spring_Wheat",
+           "Spring_Potato" = EXCLUDED."Spring_Potato",
+           "Summer_Potato" = EXCLUDED."Summer_Potato",
+           "Soil_Temp"     = EXCLUDED."Soil_Temp"',
         params = list(
           alldata$siteID[i],
           alldata$day[i],

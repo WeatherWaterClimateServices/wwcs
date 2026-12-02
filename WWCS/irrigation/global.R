@@ -9,7 +9,7 @@ library(lubridate)
 library(readr)
 library(tidyjson)
 library(DT)
-library(RMariaDB)
+library(RPostgres)
 library(pool)
 library(dplyr)
 library(shinyjs)
@@ -31,37 +31,34 @@ options(shiny.sanitize.errors = FALSE)
 # ------------------------------------------------
 
 pool <-
-  dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = 'SitesHumans',
-    host = 'localhost'
+  pool::dbPool(
+    RPostgres::Postgres(),
+    host     = "localhost",
+    port     = 5432,
+    dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+    user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+    password = ifelse(ENV == "PROD", db_password, db_dev_password),
+    bigint   = "integer",
+    timezone = timezone_stationdata
   )
+onStop(function() poolClose(pool))
 
-pool_service <-
-  dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = ifelse(ENV=="PROD", "WWCServices", "WWCServices_DEV"),
-    host = 'localhost'
-  )
-
-sites_map_ui <- dbReadTable(pool, "Sites")  %>%
+sites_map_ui <- dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
     filter(irrigation == 1) %>%
     dplyr::select(c(siteID))
 
 # Get the default location from data base
 if(irrigation_default_station %in% sites_map_ui$siteID){
-  default_station <- DBI::dbReadTable(pool, "Sites") %>%
+  default_station <- DBI::dbReadTable(pool, "core_site") %>%
+    dplyr::rename(siteID = site_id) %>%
     dplyr::filter(siteID == irrigation_default_station) %>%
     dplyr::select(c(siteID, latitude, longitude))
 } else {
-  default_station <- DBI::dbReadTable(pool, "Sites") %>%
+  default_station <- DBI::dbReadTable(pool, "core_site") %>%
+    dplyr::rename(siteID = site_id) %>%
     filter(irrigation == 1) %>%
     head(1) %>%
-    dplyr::select(c(siteID, latitude, longitude))  
+    dplyr::select(c(siteID, latitude, longitude))
 }
 print(default_station)
 

@@ -10,7 +10,10 @@ while (!file.exists(file.path(ROOT_DIR, ".git"))) {
 
 config <- yaml::yaml.load_file(file.path(ROOT_DIR, "WWCS/config.yaml"))
 dotenv::load_dot_env(file.path(ROOT_DIR, ".env"))
-db_password = Sys.getenv("DB_PASSWORD")
+db_password     <- Sys.getenv("DB_PASSWORD")
+db_user         <- Sys.getenv("DB_USERNAME")
+db_dev_password <- Sys.getenv("DB_DEV_PASSWORD")
+db_dev_user     <- Sys.getenv("DB_DEV_USERNAME")
 wwcs_domain = config$wwcs_domain
 use_pass = config$use_pass
 auth_users = config$auth_users
@@ -72,31 +75,21 @@ future_rain_thrs = config$future_rain_thrs
 past_rain_days = config$past_rain_days
 future_rain_days = config$future_rain_days
 
-# Function to query MySQL database
+# Function to query PostgreSQL database (dbname kept for call-site compatibility, ignored)
 
-sqlQuery <- function(query, dbname) {
-    # creating DB connection object with RMySQL package
-    DB <-
-      DBI::dbConnect(
-        MySQL(),
-        user = "wwcs",
-        password = db_password,
-        dbname = dbname,
-        host = 'localhost'
-      )
-    
-    # close db connection after function call exits
-    on.exit(DBI::dbDisconnect(DB))
-    
-    # send Query to btain result set
-    rs <- DBI::dbSendQuery(DB, query)
-    
-    # get elements from result sets and convert to dataframe
-    result <- DBI::dbFetch(rs, n = -1)
-    
-    DBI::dbClearResult(rs)
-    
-    # return the dataframe
+sqlQuery <- function(query, dbname = NULL) {
+    con <- DBI::dbConnect(
+      RPostgres::Postgres(),
+      host     = "localhost",
+      port     = 5432,
+      dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+      user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+      password = ifelse(ENV == "PROD", db_password, db_dev_password),
+      bigint   = "integer",
+      timezone = timezone_stationdata
+    )
+    on.exit(DBI::dbDisconnect(con))
+    result <- DBI::dbGetQuery(con, query)
     return(result)
 }
 

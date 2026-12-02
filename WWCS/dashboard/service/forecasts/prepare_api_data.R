@@ -3,19 +3,21 @@
 library(tidyr)
 library(tidyverse)
 library(lubridate)
-library(pool)
-library(RMySQL)
+library(RPostgres)
 
 # SET GLOBAL PARAMETERS - coming from .Rprofile and config.yaml
 # -------------------------------------------------------------
-pool_service <-
-  dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = ifelse(ENV=="PROD", "WWCServices", "WWCServices_DEV"),
-    host = 'localhost'
-  )
+con <- DBI::dbConnect(
+  RPostgres::Postgres(),
+  host     = "localhost",
+  port     = 5432,
+  dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+  user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+  password = ifelse(ENV == "PROD", db_password, db_dev_password),
+  bigint   = "integer",
+  timezone = timezone_stationdata
+)
+on.exit(DBI::dbDisconnect(con), add = TRUE)
 
 # READ DATA
 # ------------------------------------------------
@@ -104,13 +106,16 @@ forecasts_all <- forecasts_all %>% filter(date >= Sys.Date() - days(5))
 for (i in 1:nrow(forecasts_all)) {
   tryCatch(
     expr = {
-      pool::dbExecute(
-        pool_service,
-        sprintf(
-          'REPLACE INTO Forecasts (siteID, date, Tmax, Tmin, Tmean, Precip, icon, day, timeofday)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);'
-
-        ),
+      DBI::dbExecute(
+        con,
+        'INSERT INTO services_forecast ("siteID", date, "Tmax", "Tmin", "Tmean", "Precip", icon, day, timeofday)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT ("siteID", date, day, timeofday) DO UPDATE SET
+           "Tmax"   = EXCLUDED."Tmax",
+           "Tmin"   = EXCLUDED."Tmin",
+           "Tmean"  = EXCLUDED."Tmean",
+           "Precip" = EXCLUDED."Precip",
+           icon     = EXCLUDED.icon',
         params = list(
           forecasts_all$siteID[i],
           forecasts_all$date[i],
@@ -130,9 +135,9 @@ for (i in 1:nrow(forecasts_all)) {
   )
 }
 
-# Delete all entries in the table "Forecasts" which are older than two months
+# Delete all entries in the table "services_forecast" which are older than two months
 
-pool::dbExecute(
-  pool_service,
-  'DELETE FROM Forecasts WHERE date < DATE_SUB(NOW(), INTERVAL 2 MONTH);'
+DBI::dbExecute(
+  con,
+  "DELETE FROM services_forecast WHERE date < NOW() - INTERVAL '2 months'"
 )

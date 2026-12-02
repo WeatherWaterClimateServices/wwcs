@@ -1,5 +1,4 @@
-library(RMariaDB)
-library(pool)
+library(RPostgres)
 library(dplyr)
 library(lubridate)
 library(tidyjson)
@@ -12,34 +11,20 @@ crop.parameters <- readr::read_csv(file = cropparm.file, show_col_types = FALSE)
 
 yesterday <- Sys.Date() - 1
 
-pool <-
-  dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = 'SitesHumans',
-    host = 'localhost'
-  )
+con <- DBI::dbConnect(
+  RPostgres::Postgres(),
+  host     = "localhost",
+  port     = 5432,
+  dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+  user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+  password = ifelse(ENV == "PROD", db_password, db_dev_password),
+  bigint   = "integer",
+  timezone = timezone_stationdata
+)
+on.exit(DBI::dbDisconnect(con), add = TRUE)
 
-pool_service <-
-  dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = ifelse(ENV=="PROD", "WWCServices", "WWCServices_DEV"),
-    host = 'localhost'
-  )
-
-pool_stations <-
-  dbPool(
-    RMariaDB::MariaDB(),
-    user = 'wwcs',
-    password = db_password,
-    dbname = 'Machines',
-    host = 'localhost'
-  )
-
-sites <- dbReadTable(pool, "Sites")  %>%
+sites <- dbReadTable(con, "core_site") %>%
+  dplyr::rename(siteID = site_id) %>%
   dplyr::filter(irrigation == 1) %>%
   dplyr::as_tibble() %>%
   dplyr::select(c(siteID, siteName, altitude, latitude, longitude, irrigation))
@@ -47,7 +32,8 @@ sites <- dbReadTable(pool, "Sites")  %>%
 ##
 ## read site parameters for irrigation and check their completeness and plausibility
 ##
-irrig_site_parameters <- dbReadTable(pool, "Sites")   %>%
+irrig_site_parameters <- dbReadTable(con, "core_site") %>%
+  dplyr::rename(siteID = site_id) %>%
   dplyr::filter(irrigation == 1) %>%
   dplyr::select(fieldproperties) %>%
   unlist() %>%
@@ -102,7 +88,8 @@ for (p in c("StartDate", "Station", "Crop", "type", "measurement_device")){
 ##
 ## if this went well so far, let's go
 ##
-irrigation_sites <- dbReadTable(pool, "Sites")   %>%
+irrigation_sites <- dbReadTable(con, "core_site") %>%
+  dplyr::rename(siteID = site_id) %>%
   dplyr::filter(irrigation == 1) %>%
   dplyr::select(fieldproperties) %>%
   unlist() %>%
@@ -130,7 +117,7 @@ irrigation_sites <- dbReadTable(pool, "Sites")   %>%
   )
 
 ## give more useful names
-irrigation <- dbReadTable(pool_service, "Irrigation") %>%
+irrigation <- dbReadTable(con, "services_irrigation") %>%
   as_tibble() %>%
   dplyr::rename(Ineed = irrigationNeed,
                 Iapp = irrigationApp,
@@ -165,8 +152,9 @@ for (i in 1:nrow(irrigation_sites)) {
   # ------------------------------------------------
   
   lowcost <-
-    dbGetQuery(pool_stations,
-               paste0("SELECT * FROM v_machineobs WHERE siteID = '", id_station , "';")) %>%
+    dbGetQuery(con,
+               'SELECT * FROM stations_machineobservation WHERE "siteID" = $1',
+               params = list(id_station)) %>%
     mutate(across(siteID, ~ replace(., . ==  id_station,  irrigation_sites$siteID[i]))) %>%
     dplyr::filter(
       timestamp >= as.Date(irrigation_sites$StartDate[i]) &
@@ -373,12 +361,23 @@ for (i in 1:nrow(irrigation_sites)) {
     
     tryCatch(
       expr = {
-        pool::dbExecute(
-          pool_service,
-          sprintf(
-            'REPLACE INTO Irrigation (siteID, date, irrigationNeed, irrigationApp, WP, FC, SWD, ETca, Ks, PHIc, PHIt, precipitation, ET0, ETc)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);'
-          ),
+        DBI::dbExecute(
+          con,
+          'INSERT INTO services_irrigation ("siteID", date, "irrigationNeed", "irrigationApp", "WP", "FC", "SWD", "ETca", "Ks", "PHIc", "PHIt", precipitation, "ET0", "ETc")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+           ON CONFLICT ("siteID", date) DO UPDATE SET
+             "irrigationNeed" = EXCLUDED."irrigationNeed",
+             "irrigationApp"  = EXCLUDED."irrigationApp",
+             "WP"             = EXCLUDED."WP",
+             "FC"             = EXCLUDED."FC",
+             "SWD"            = EXCLUDED."SWD",
+             "ETca"           = EXCLUDED."ETca",
+             "Ks"             = EXCLUDED."Ks",
+             "PHIc"           = EXCLUDED."PHIc",
+             "PHIt"           = EXCLUDED."PHIt",
+             precipitation    = EXCLUDED.precipitation,
+             "ET0"            = EXCLUDED."ET0",
+             "ETc"            = EXCLUDED."ETc"',
           params = list( ## some of them are fixed in time, these come from the sites directly
             irrigation_temp$siteID[j],
             irrigation_temp$date[j],

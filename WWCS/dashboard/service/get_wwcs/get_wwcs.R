@@ -2,7 +2,7 @@ library(tidyverse)
 library(lubridate)
 library(httr)
 library(jsonlite)
-library(RMySQL)
+library(RPostgres)
 library(zoo)
 library(callr)
 library(stringr)
@@ -15,13 +15,26 @@ read_start_date <-
 
 kmean <- 12 # Number of records used for rolling mean (12 = 2h)
 
+con <- DBI::dbConnect(
+  RPostgres::Postgres(),
+  host     = "localhost",
+  port     = 5432,
+  dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+  user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+  password = ifelse(ENV == "PROD", db_password, db_dev_password),
+  bigint   = "integer",
+  timezone = timezone_stationdata
+)
+on.exit(DBI::dbDisconnect(con), add = TRUE)
+
 deployments <-
-  sqlQuery(query = "select * from MachineAtSite", dbname = "Machines") %>%
+  dbReadTable(con, "stations_machineatsite") %>%
   distinct(siteID, .keep_all = TRUE)
 
 sites <-
-  sqlQuery(query = "select * from Sites WHERE forecast=1", dbname = "SitesHumans") %>%
-  dplyr::distinct(siteID, .keep_all = TRUE)  %>%
+  dbGetQuery(con, "SELECT * FROM core_site WHERE forecast = 1") %>%
+  dplyr::rename(siteID = site_id) %>%
+  dplyr::distinct(siteID, .keep_all = TRUE) %>%
   as_tibble() 
 
 nstat <- nrow(sites)
@@ -35,9 +48,9 @@ for (i in 1:nstat) {
   print(paste0("Working on site ", i, "/", nstat)) ## BORIS here
   # READ STATION DATA
   
-  lowcost <- sqlQuery(
-    query = paste0("SELECT * FROM v_machineobs WHERE siteID = '", sites$siteID[i], "';"),
-    dbname = "Machines"
+  lowcost <- dbGetQuery(con,
+    'SELECT * FROM stations_machineobservation WHERE "siteID" = $1',
+    params = list(sites$siteID[i])
   )
 
   if (nrow(lowcost) == 0){

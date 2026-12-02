@@ -2,7 +2,7 @@ library(tidyverse)
 library(lubridate)
 library(ncdf4)
 library(httr)
-library(RMySQL)
+library(RPostgres)
 library(jsonlite)
 library(raster)
 library(dplyr)
@@ -11,10 +11,11 @@ library(dplyr)
 # -------------------------------------------------------------
 
 sites <-
-  sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
-  dplyr::filter(harvest == 1) %>% 
-  dplyr::distinct(siteID, .keep_all = TRUE) %>% 
-  dplyr::as_tibble() 
+  sqlQuery(query = "SELECT * FROM core_site", dbname = NULL) %>%
+  dplyr::rename(siteID = site_id) %>%
+  dplyr::filter(harvest == 1) %>%
+  dplyr::distinct(siteID, .keep_all = TRUE) %>%
+  dplyr::as_tibble()
   
 # DEFINE GRID INDICES FOR STATION0S LOCATIONS
 # ------------------------------------------------

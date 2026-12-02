@@ -2,7 +2,8 @@ library(shiny)
 library(leaflet)
 library(httr)
 library(jsonlite)
-library(RMySQL)
+library(RPostgres)
+library(pool)
 library(tidyverse)
 library(shiny.i18n)
 library(lubridate)
@@ -17,6 +18,19 @@ while (!file.exists(file.path(ROOT_DIR, ".git"))) {
   ROOT_DIR <- parent
 }
 source(file.path(ROOT_DIR, 'WWCS/.Rprofile'))
+
+pool <-
+  pool::dbPool(
+    RPostgres::Postgres(),
+    host     = "localhost",
+    port     = 5432,
+    dbname   = ifelse(ENV == "PROD", "wwcs", "wwcs_dev"),
+    user     = ifelse(ENV == "PROD", db_user, db_dev_user),
+    password = ifelse(ENV == "PROD", db_password, db_dev_password),
+    bigint   = "integer",
+    timezone = timezone_stationdata
+  )
+onStop(function() poolClose(pool))
 
 # Read administrative areas
 bd <- sf::st_read(
@@ -83,24 +97,24 @@ server <- function(input, output, session) {
     input$selected_api
     
     if (input$selected_api == "Weather Forecast Station") {
-      sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+      dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
         dplyr::filter(forecast == 1)
     } else if (input$selected_api == "Weather Forecast Map") {
-      sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+      dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
         dplyr::filter(forecast == 1)
       } else if (input$selected_api == "Station Observation") {
-        sqlQuery(query = "select * from Sites", dbname = "SitesHumans")
+        dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id)
     } else if (input$selected_api == "Early Warning") {
-      sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+      dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
         dplyr::filter(coldwave == 1)
     } else if (input$selected_api == "Irrigation Advice") {
-      sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+      dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
         dplyr::filter(irrigation == 1)
     } else if (input$selected_api == "Planting Advice") {
-      sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+      dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
         dplyr::filter(planting == 1)
     } else if (input$selected_api == "Harvest Advice") {
-        sqlQuery(query = "select * from Sites", dbname = "SitesHumans") %>%
+        dbReadTable(pool, "core_site") %>% dplyr::rename(siteID = site_id) %>%
           dplyr::filter(harvest == 1)
     }
   })
