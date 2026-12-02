@@ -78,6 +78,7 @@ fetch_mapdata <- function() {
     ) dt_max ON dt."loggerID" = dt_max."loggerID" AND dt.timestamp = dt_max.max_timestamp
     ') %>%
     as_tibble() %>%
+    dplyr::select(-siteID) %>%
     dplyr::mutate(timestamp = lubridate::with_tz(as.POSIXct(timestamp,
                      tz = timezone_stationdata), tz = timezone_country))
 
