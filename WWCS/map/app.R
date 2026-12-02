@@ -426,7 +426,7 @@ server <- function(input, output, session) {
     mapdata <- mapdata_rv()
     selected$id <- input$map_marker_click$id
     selected$name <- mapdata[mapdata$siteID == input$map_marker_click$id, "siteName"]
-    selected$logger <- mapdata[mapdata$siteID == input$map_marker_click$id, "loggerID"]
+    selected$logger <- mapdata$loggerID[mapdata$siteID == input$map_marker_click$id]
     selected$altitude <- mapdata[mapdata$siteID == input$map_marker_click$id, "altitude"]
     selected$startdate <- mapdata[mapdata$siteID == input$map_marker_click$id, "startDate"]
     selected$lat <- mapdata[mapdata$siteID == input$map_marker_click$id, "latitude"]
