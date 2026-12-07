@@ -133,11 +133,16 @@ async def get_obs_by_area(response: Response, area: str, date: str):
             AVG(wf.Tmax) AS avg_Tmax,
             AVG(wf.Tmin) AS avg_Tmin,
             AVG(wf.Tmean) AS avg_Tmean,
+            AVG(wf.Precip) AS avg_Precip,
             wf.date,
             wf.timeofday,
             wf.day,
             COUNT(DISTINCT s.siteID) as stations_count,
-            MIN(wf.icon) as icon
+            CONCAT(
+                MAX(CAST(REGEXP_SUBSTR(wf.icon, '^[0-9]+') AS UNSIGNED)),
+                IF(wf.timeofday IN (2, 3), 'd', 'n'),
+                '.png'
+            ) AS icon
         FROM {SERVICES_SCHEMA}.Forecasts wf
         JOIN SitesHumans.Sites s ON s.siteID = wf.siteID
         WHERE (:area = s.region OR :area = s.district OR :area = s.jamoat OR :area = s.village)
