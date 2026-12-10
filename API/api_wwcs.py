@@ -121,39 +121,53 @@ async def get_obs(response: Response, stationID: str, start: str | None = None, 
 @app.get("/areas/{area}/{date}")
 async def get_obs_by_area(response: Response, area: str, date: str):
     query = f"""
+        WITH base AS (
+            SELECT
+                CASE
+                    WHEN :area = s.region THEN 'region'
+                    WHEN :area = s.district THEN 'district'
+                    WHEN :area = s.jamoat THEN 'jamoat'
+                    WHEN :area = s.village THEN 'village'
+                    ELSE 'unknown'
+                END AS area_type,
+                s.siteID,
+                wf.date, wf.timeofday, wf.day,
+                wf.Tmax, wf.Tmin, wf.Tmean, wf.Precip,
+                CAST(REGEXP_SUBSTR(wf.icon, '^[0-9]+') AS UNSIGNED) AS code
+            FROM {SERVICES_SCHEMA}.Forecasts wf
+            JOIN SitesHumans.Sites s ON s.siteID = wf.siteID
+            WHERE (:area = s.region OR :area = s.district OR :area = s.jamoat OR :area = s.village)
+              AND wf.date = :date
+              AND wf.timeofday != -1
+        ),
+        -- Icon = the most severe WMO code forecast by at least a quarter of
+        -- the stations (position ceil(n/4) in descending order). With 1-4
+        -- stations this is plain MAX; with more, single outliers are ignored.
+        ranked AS (
+            SELECT
+                area_type, date, timeofday, day, code,
+                ROW_NUMBER() OVER w AS rn,
+                COUNT(*)     OVER (PARTITION BY area_type, date, timeofday, day) AS n
+            FROM base
+            WINDOW w AS (PARTITION BY area_type, date, timeofday, day ORDER BY code DESC)
+        )
         SELECT
-            :area as area_name,
-            CASE
-                WHEN :area = s.region THEN 'region'
-                WHEN :area = s.district THEN 'district'
-                WHEN :area = s.jamoat THEN 'jamoat'
-                WHEN :area = s.village THEN 'village'
-                ELSE 'unknown'
-            END as area_type,
-            AVG(wf.Tmax) AS avg_Tmax,
-            AVG(wf.Tmin) AS avg_Tmin,
-            AVG(wf.Tmean) AS avg_Tmean,
-            AVG(wf.Precip) AS avg_Precip,
-            wf.date,
-            wf.timeofday,
-            wf.day,
-            COUNT(DISTINCT s.siteID) as stations_count,
-            CONCAT(
-                MAX(CAST(REGEXP_SUBSTR(wf.icon, '^[0-9]+') AS UNSIGNED)),
-                IF(wf.timeofday IN (2, 3), 'd', 'n'),
-                '.png'
-            ) AS icon
-        FROM {SERVICES_SCHEMA}.Forecasts wf
-        JOIN SitesHumans.Sites s ON s.siteID = wf.siteID
-        WHERE (:area = s.region OR :area = s.district OR :area = s.jamoat OR :area = s.village)
-          AND wf.date = :date
-          AND wf.timeofday != -1
-        GROUP BY
-            area_type,
-            wf.date,
-            wf.timeofday,
-            wf.day
-        ORDER BY wf.day, wf.timeofday
+            :area AS area_name,
+            b.area_type,
+            AVG(b.Tmax)   AS avg_Tmax,
+            AVG(b.Tmin)   AS avg_Tmin,
+            AVG(b.Tmean)  AS avg_Tmean,
+            AVG(b.Precip) AS avg_Precip,
+            b.date, b.timeofday, b.day,
+            COUNT(DISTINCT b.siteID) AS stations_count,
+            CONCAT(r.code, IF(b.timeofday IN (2, 3), 'd', 'n'), '.png') AS icon
+        FROM base b
+        JOIN ranked r
+          ON  r.area_type = b.area_type AND r.date = b.date
+          AND r.timeofday = b.timeofday AND r.day = b.day
+          AND r.rn = CEIL(r.n / 4)
+        GROUP BY b.area_type, b.date, b.timeofday, b.day, r.code
+        ORDER BY b.day, b.timeofday
     """
 
     rows = await database_machines.fetch_all(query=query, values={"area": area, "date": date})
